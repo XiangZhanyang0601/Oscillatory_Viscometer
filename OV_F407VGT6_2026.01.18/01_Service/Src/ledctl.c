@@ -99,7 +99,7 @@ bool LEDCtl_Bind(LEDCtl_Id_t id, LED_Handle_t *hled) {
         if (old != NULL && (old == hled || (old->GPIOx == hled->GPIOx && old->GPIO_Pin == hled->GPIO_Pin)))
             return false;
     }
-    LED_On(hled);
+    LED_Off(hled);
     s->led = hled;
     return true;
 }

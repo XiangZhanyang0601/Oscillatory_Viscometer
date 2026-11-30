@@ -91,6 +91,7 @@ void Oscillate_ScanStart(Scan_Type_t type) {
 }
 void Oscillate_ScanDone(void) {
     HAL_TIM_Base_Stop_IT(&htim4);
+    Oscillate_Init();
     s_scan_type = SCAN_IDLE;
     // 通知应用层扫描完成
     Oscillate_NotifyScanCallback(OSC_SCAN_EVENT_DONE);
