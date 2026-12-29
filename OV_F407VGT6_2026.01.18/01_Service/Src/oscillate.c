@@ -89,7 +89,7 @@ bool Oscillate_Start(void) {
     HAL_TIM_Base_Start_IT(&htim1);
     __set_PRIMASK(mask);
     if (!monitor_ready) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "ADC1 current monitor start failed");
+        UART2_Log("ERROR", "ADC1", "START_FAILED mode=current");
     }
     return true;
 }

@@ -214,7 +214,10 @@ uint16_t ldc1101_getLHRRCount(LDC_HandleTypeDef *hldc) {
 
 // 获取采样率(十进制格式)
 float ldc1101_getLHRSampleRate(LDC_HandleTypeDef *hldc) {
-    uint16_t rcount   = ldc1101_getLHRRCount(hldc);
+    return ldc1101_rateFromRCount(ldc1101_getLHRRCount(hldc));
+}
+
+float ldc1101_rateFromRCount(uint16_t rcount) {
     float conv_cycles = (float)(rcount * 16U + 55U); // RCOUNT*16 + 55 reference cycles
     return REF_CLK_HZ / conv_cycles;
 }

@@ -321,6 +321,7 @@ uint16_t ldc1101_getRPData(LDC_HandleTypeDef *hldc);
 uint16_t ldc1101_getLData(LDC_HandleTypeDef *hldc);
 uint32_t ldc1101_getLHRData(LDC_HandleTypeDef *hldc);
 uint16_t ldc1101_getLHRRCount(LDC_HandleTypeDef *hldc);
+float ldc1101_rateFromRCount(uint16_t rcount);
 float ldc1101_getLHRSampleRate(LDC_HandleTypeDef *hldc);
 bool ldc1101_setLHRSampleRate(LDC_HandleTypeDef *hldc, float sample_rate);
 extern LDC_HandleTypeDef hldc1;

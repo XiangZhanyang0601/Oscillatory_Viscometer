@@ -24,6 +24,8 @@ DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv,const DRV_InitTypeDef 
     return DEVICE_OK;
 }
 
+bool DRV_FaultMonitoringEnabled(void) { return DRV8833_NFAULT_ENABLE != 0U; }
+
 bool DRV_FaultActive(const DRV_HandleTypeDef *hdrv) {
 #if DRV8833_NFAULT_ENABLE
     return HAL_GPIO_ReadPin(hdrv->nFAULT_Port, hdrv->nFAULT_Pin) == GPIO_PIN_RESET;

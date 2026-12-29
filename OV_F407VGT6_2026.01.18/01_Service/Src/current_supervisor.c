@@ -3,11 +3,7 @@
 #include "oscillate.h"
 #include "usart.h"
 
-#define VREF_MV        3300U
-#define SHUNT_MOHM     100U
-#define TX_UNIT_UA     10U
 #define ADC_MAX_CODE   4095U
-#define INA241_GAIN    200U
 #define BLOCK_POINTS   256U
 #define FRAME_BYTES    (2U * BLOCK_POINTS + 2U)
 
@@ -26,7 +22,7 @@ static volatile enum { MONITOR_OFF, MONITOR_RUNNING, MONITOR_STOPPING } state;
 /* REF1 与 ADC 参考电压同为 3.3 V，REF2 接地，零电流对应 1.65 V。
  * 用两倍码值保留 2047.5 的半码零点，仅扣除固定偏置，不跟踪波形均值。 */
 static int32_t CurrentCounts(uint16_t code, int32_t unit_uA) {
-    const int32_t full_scale_uA = (VREF_MV * 500000U) / (INA241_GAIN * SHUNT_MOHM);
+    const int32_t full_scale_uA = (CURRENT_VREF_MV * 500000U) / (CURRENT_INA241_GAIN * CURRENT_SHUNT_MOHM);
     const int32_t max_code = ADC_MAX_CODE;
     int32_t scaled = (2 * (int32_t)code - max_code) * full_scale_uA;
     /* 100 mΩ 时满量程 ±82500 μA。APP 用 1 μA，串口用 10 μA，分别直接舍入。 */
@@ -76,7 +72,7 @@ static void Publish(const uint16_t *block) {
 #if CURRENT_SUPERVISOR_RAW_ADC
         uint16_t bits = block[i];
 #else
-        uint16_t bits = (uint16_t)CurrentCounts(block[i], TX_UNIT_UA);
+        uint16_t bits = (uint16_t)CurrentCounts(block[i], CURRENT_TX_UNIT_UA);
 #endif
         frame[2U * i + 1U] = (uint8_t)bits;
         frame[2U * i + 2U] = (uint8_t)(bits >> 8);

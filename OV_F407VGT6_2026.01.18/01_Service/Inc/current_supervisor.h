@@ -10,6 +10,12 @@
     #define CURRENT_SUPERVISOR_RAW_ADC 0
 #endif
 
+/* 电流传感器配置，初始化报告与采样换算共用。 */
+#define CURRENT_SHUNT_MOHM 100U
+#define CURRENT_INA241_GAIN 200U
+#define CURRENT_TX_UNIT_UA 10U
+#define CURRENT_VREF_MV 3300U
+
 /* 原始码模式下 Start 可重复调用，忽略振动服务发出的 Stop。 */
 bool CurrentSupervisor_Start(void);
 void CurrentSupervisor_Stop(void);

@@ -70,6 +70,7 @@ static inline uint32_t DRV_GetPWMPeriod(TIM_HandleTypeDef *htim);
  *                     DRV8833 外部接口
  * ========================================================= */
 DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv, const DRV_InitTypeDef *init);
+bool DRV_FaultMonitoringEnabled(void);
 bool DRV_FaultActive(const DRV_HandleTypeDef *hdrv);
 void DRV_Wake(DRV_HandleTypeDef *hdrv);
 void DRV_Sleep(DRV_HandleTypeDef *hdrv);

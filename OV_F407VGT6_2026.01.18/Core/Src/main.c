@@ -74,12 +74,59 @@ void SystemClock_Config(void);
 #define PERIPHERAL_PROBE_MS 100U
 #define PERIPHERAL_RETRY_MS 2000U
 
-static const char *Peripherals_Probe(uint32_t *last_probe) {
+static void LogInitResult(const char *module, bool ok, const char *detail) {
+    UART2_Log(ok ? "INFO" : "ERROR", module, "%s %s", ok ? "READY" : "INIT_FAILED", detail);
+}
+
+/* F407 的 APB 分频不为 1 时，定时器输入时钟为 PCLK 的两倍。 */
+static uint32_t TimerRate(const TIM_HandleTypeDef *timer, uint32_t pclk) {
+    uint32_t clock = pclk == HAL_RCC_GetHCLKFreq() ? pclk : 2U * pclk;
+    return clock / (timer->Init.Prescaler + 1U) / (timer->Init.Period + 1U);
+}
+
+static void LogAdcConfig(void) {
+    /* 单通道连续转换，从 PA6 采样时间寄存器及初始化参数计算理论速率。 */
+    static const uint16_t cycles[] = {3, 15, 28, 56, 84, 112, 144, 480};
+    unsigned sample = cycles[(hadc1.Instance->SMPR2 & ADC_SMPR2_SMP6) >> ADC_SMPR2_SMP6_Pos];
+    unsigned bits = 12U - 2U * (hadc1.Init.Resolution >> ADC_CR1_RES_Pos);
+    unsigned div = 2U * (1U + (hadc1.Init.ClockPrescaler >> ADC_CCR_ADCPRE_Pos));
+    uint32_t clock = HAL_RCC_GetPCLK2Freq() / div;
+    UART2_Log("INFO", "ADC1", "CONFIGURED pin=PA6 channel=6 bits=%u dma=circular", bits);
+    UART2_Log("INFO", "ADC1", "clock_hz=%lu sample_cycles=%u rate_sps=%.2f",
+              (unsigned long)clock, sample, (double)clock / (sample + bits));
+    UART2_Log("INFO", "INA241A5", "CONFIGURED gain=%u shunt_mohm=%u zero_mv=%u",
+              CURRENT_INA241_GAIN, CURRENT_SHUNT_MOHM, CURRENT_VREF_MV / 2U);
+}
+
+/* MX 初始化失败时由 Error_Handler 接管。这里仅报告已完成的外设配置。 */
+static void LogHardwareConfig(void) {
+    UART2_Log("INFO", "SYSTEM", "INITIALIZING sysclk_hz=%lu", (unsigned long)HAL_RCC_GetSysClockFreq());
+    UART2_Log("INFO", "GPIO", "CONFIGURED");
+    UART2_Log("INFO", "DMA", "CONFIGURED");
+    uint32_t pclk1 = HAL_RCC_GetPCLK1Freq();
+    uint32_t pclk2 = HAL_RCC_GetPCLK2Freq();
+    uint32_t spi_div = 2U << (hspi2.Init.BaudRatePrescaler >> SPI_CR1_BR_Pos);
+    UART2_Log("INFO", "I2C1", "CONFIGURED device=OLED clock_hz=%lu", (unsigned long)hi2c1.Init.ClockSpeed);
+    UART2_Log("INFO", "SPI2", "CONFIGURED device=LDC1101 clock_hz=%lu", (unsigned long)(pclk1 / spi_div));
+    UART2_Log("INFO", "TIM1", "CONFIGURED tick_hz=%lu role=excitation", (unsigned long)TimerRate(&htim1, pclk2));
+    UART2_Log("INFO", "TIM2", "CONFIGURED carrier_hz=%lu role=PWM", (unsigned long)TimerRate(&htim2, pclk1));
+    UART2_Log("INFO", "TIM3", "CONFIGURED tick_hz=%lu role=ui", (unsigned long)TimerRate(&htim3, pclk1));
+    UART2_Log("INFO", "TIM4", "CONFIGURED tick_hz=%lu role=scan", (unsigned long)TimerRate(&htim4, pclk1));
+    UART2_Log("INFO", "TIM5", "CONFIGURED tick_hz=%lu", (unsigned long)TimerRate(&htim5, pclk1));
+    UART2_Log("INFO", "USART2", "CONFIGURED baud=%lu role=control", (unsigned long)huart2.Init.BaudRate);
+    UART2_Log("INFO", "USART3", "CONFIGURED baud=%lu role=measurement", (unsigned long)huart3.Init.BaudRate);
+    UART2_Log("INFO", "USART6", "CONFIGURED baud=%lu role=%s", (unsigned long)huart6.Init.BaudRate,
+              CURRENT_SUPERVISOR_RAW_ADC ? "raw_adc" : "current");
+    LogAdcConfig();
+}
+
+static const char *Peripherals_Probe(uint32_t *last_probe, const char **module) {
+    *module = "DRV8833";
     if (Oscillate_GetState() == OSCILLATE_START_FAULT) {
-        return "DRV8833 PA7 low during start, PWM blocked";
+        return "START_FAILED nFAULT=low pwm=blocked";
     }
     if (DRV_FaultActive(&hdrv1)) {
-        return "DRV8833 nFAULT low (PA7=0)";
+        return "FAULT nFAULT=low pin=PA7";
     }
     uint32_t now = HAL_GetTick();
     if (now - *last_probe < PERIPHERAL_PROBE_MS) {
@@ -94,10 +141,12 @@ static const char *Peripherals_Probe(uint32_t *last_probe) {
     bool connected = ldc1101_isConnected(&hldc1);
     HAL_NVIC_EnableIRQ(USART2_IRQn);
     if (!connected) {
-        return "LDC1101 disconnected or SPI error";
+        *module = "LDC1101";
+        return "PROBE_FAILED bus=SPI2";
     }
     *last_probe = now;
-    return OLED_Probe() == HAL_OK ? NULL : "OLED disconnected or I2C error";
+    *module = "OLED";
+    return OLED_Probe() == HAL_OK ? NULL : "PROBE_FAILED bus=I2C1";
 }
 
 /* SPI2 仅连接 LDC1101。重建总线时保持片选无效，配置后恢复采样使用的分频。 */
@@ -109,24 +158,22 @@ static bool LDC_Configure(void) {
     hspi2.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
     bool ready = false;
     if (HAL_SPI_Init(&hspi2) != HAL_OK) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "SPI2 initialization failed");
+        UART2_Log("ERROR", "SPI2", "INIT_FAILED phase=configure");
     } else {
         HAL_Delay(2U);
         if (ldc1101_init(&hldc1, &LDC1_hardware) != DEVICE_OK) {
-            UART2_Log("ERROR", __FUNCTION__, __LINE__, "LDC1101 Initialization Failed...");
+            UART2_Log("ERROR", "LDC1101", "INIT_FAILED bus=SPI2");
         } else if (ldc1101_writeConfig(&hldc1, LDC_LHR_cfg, LDC_LHR_cfg_size) != DEVICE_OK) {
-            snprintf(UART2_TX_buffer, sizeof(UART2_TX_buffer),
-                     "LDC1101 config failed reg=0x%02X expected=0x%02X raw=0x%02X HAL=%u",
-                     hldc1.config_check.reg, hldc1.config_check.expected, hldc1.config_check.actual,
-                     (unsigned)hldc1.config_check.status);
-            UART2_Log("ERROR", __FUNCTION__, __LINE__, UART2_TX_buffer);
+            UART2_Log("ERROR", "LDC1101", "CONFIG_FAILED reg=0x%02X expected=0x%02X raw=0x%02X HAL=%u",
+                      (unsigned)hldc1.config_check.reg, (unsigned)hldc1.config_check.expected,
+                      (unsigned)hldc1.config_check.actual, (unsigned)hldc1.config_check.status);
         } else {
             ready = true;
         }
     }
     hspi2.Init.BaudRatePrescaler = prescaler;
     if (HAL_SPI_Init(&hspi2) != HAL_OK) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "SPI2 sampling clock restore failed");
+        UART2_Log("ERROR", "SPI2", "INIT_FAILED phase=restore_clock");
         return false;
     }
     return ready;
@@ -134,12 +181,17 @@ static bool LDC_Configure(void) {
 
 static bool Peripherals_InitOnce(uint32_t *blink_ms) {
     *blink_ms = 1000U;
-    if (BSP_DRV_Init(&hdrv1, &DRV1_hardware) != DEVICE_OK || DRV_FaultActive(&hdrv1)) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "DRV8833 initialization failed or nFAULT low");
+    if (BSP_DRV_Init(&hdrv1, &DRV1_hardware) != DEVICE_OK) {
+        UART2_Log("ERROR", "DRV8833", "INIT_FAILED invalid configuration");
         return false;
     }
+    if (DRV_FaultActive(&hdrv1)) {
+        UART2_Log("ERROR", "DRV8833", "INIT_FAILED nFAULT=low pin=PA7");
+        return false;
+    }
+    UART2_Log("INFO", "DRV8833", "CONFIGURED nFAULT=%s", DRV_FaultMonitoringEnabled() ? "enabled" : "disabled");
     if (OLED_Probe() != HAL_OK) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "OLED not responding");
+        UART2_Log("ERROR", "OLED", "PROBE_FAILED bus=I2C1");
         HAL_I2C_DeInit(&hi2c1);
         MX_I2C1_Init();
         OLED_ClearDMAFlag();
@@ -152,24 +204,39 @@ static bool Peripherals_InitOnce(uint32_t *blink_ms) {
     OLED_Init();
     OLED_Clear();
     OLED_Display_On();
-    if (DRV_FaultActive(&hdrv1) || !ldc1101_isConnected(&hldc1) || OLED_Probe() != HAL_OK) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "Peripheral check failed during initialization");
-        return false;
+    bool driver_ok = !DRV_FaultActive(&hdrv1);
+    bool ldc_ok = ldc1101_isConnected(&hldc1);
+    bool oled_ok = OLED_Probe() == HAL_OK;
+    if (!driver_ok) {
+        UART2_Log("ERROR", "DRV8833", "FAULT nFAULT=low pin=PA7");
     }
-    return true;
+    LogInitResult("OLED", oled_ok, "bus=I2C1");
+    if (ldc_ok) {
+        /* 一次读回两个字节，速率与寄存器报告使用同一个 RCOUNT。 */
+        uint16_t rc = ldc1101_getLHRRCount(&hldc1);
+        if (rc == 0U) {
+            UART2_Log("ERROR", "LDC1101", "READBACK_FAILED RCOUNT=0x0000");
+            return false;
+        }
+        UART2_Log("INFO", "LDC1101", "READY bus=SPI2 ref_hz=%lu rate_sps=%.2f",
+                  (unsigned long)REF_CLK_HZ, ldc1101_rateFromRCount(rc));
+        UART2_Log("INFO", "LDC1101", "RCOUNT=0x%04X LSB[0x%02X]=0x%02X MSB[0x%02X]=0x%02X",
+                  (unsigned)rc, _LDC1101_REG_LHR_RCOUNT_LSB, (unsigned)(rc & 0xFFU),
+                  _LDC1101_REG_LHR_RCOUNT_MSB, (unsigned)(rc >> 8));
+    } else {
+        UART2_Log("ERROR", "LDC1101", "PROBE_FAILED bus=SPI2");
+    }
+    return driver_ok && ldc_ok && oled_ok;
 }
 
 static void Peripherals_WaitReady(void) {
     uint32_t blink_ms;
     while (!Peripherals_InitOnce(&blink_ms)) {
         LEDCtl_Blink(LEDCTL_ERROR, blink_ms, blink_ms);
+        UART2_Log("WARN", "SYSTEM", "RETRY_WAIT delay_ms=%u", PERIPHERAL_RETRY_MS);
         HAL_Delay(PERIPHERAL_RETRY_MS);
     }
     LEDCtl_Off(LEDCTL_ERROR);
-    UART2_Log("INFO", __FUNCTION__, __LINE__, "DRV8833, OLED and LDC1101 ready");
-    snprintf(UART2_TX_buffer, sizeof(UART2_TX_buffer), "LDC1101 sample rate: %.3f kSPS (RCOUNT=0x%04X)",
-             ldc1101_getLHRSampleRate(&hldc1) / 1000.0f, ldc1101_getLHRRCount(&hldc1));
-    UART2_Log("TRACE", __FUNCTION__, __LINE__, UART2_TX_buffer);
 }
 
 static void Application_Init(void) {
@@ -191,6 +258,22 @@ static void Application_Init(void) {
         default:
             break;
     }
+}
+
+static void LogSystemState(bool ready) {
+    const char *mode = "unknown";
+    switch (system_mode) {
+        case MODE_MEASUREMENT:    mode = "measurement"; break;
+        case MODE_CALIBRATION:    mode = "calibration"; break;
+        case MODE_PULSE_FEEDBACK: mode = "pulse_feedback"; break;
+        default: ready = false; break;
+    }
+    UART2_Log("INFO", "APP", "MODE name=%s", mode);
+    UART2_Log("INFO", "OSCILLATE", "STOPPED set_hz=%.2f forward_pct=%.1f", Oscillate_GetFreq(), Oscillate_GetDutyRatio());
+    UART2_Log("INFO", "SCAN", "start_hz=%.2f end_hz=%.2f step_hz=%.2f hold_ms=%lu",
+              freq_config->freq_scan_start, freq_config->freq_scan_end, freq_config->freq_scan_step,
+              (unsigned long)freq_config->freq_scan_hold_ms);
+    UART2_Log(ready ? "INFO" : "WARN", "SYSTEM", "%s", ready ? "STANDBY" : "DEGRADED");
 }
 
 /* USER CODE END 0 */
@@ -236,29 +319,37 @@ int main(void) {
     MX_USART6_UART_Init();
     MX_TIM5_Init();
     /* USER CODE BEGIN 2 */
+    LogHardwareConfig();
+    bool hardware_ok = true;
 #if CURRENT_SUPERVISOR_RAW_ADC
-    /* 在等待其他外设就绪前启动，便于观察上电及驱动休眠时的零点。 */
-    if (!CurrentSupervisor_Start()) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "ADC1 raw monitor start failed");
-    }
+    hardware_ok = CurrentSupervisor_Start();
+    LogInitResult("ADC1", hardware_ok, "mode=raw_adc");
+#else
+    UART2_Log("INFO", "CURRENT", "STANDBY trigger=oscillation ua_per_count=%u", CURRENT_TX_UNIT_UA);
 #endif
-    //*------------- Hardware Initialization -------------*//
     buttons_init();
+    UART2_Log("INFO", "BUTTONS", "CONFIGURED");
 
-    LED_Init(&hled1, &LED1_hardware);
-    LED_Init(&hled2, &LED2_hardware);
+    bool run_led_ok = LED_Init(&hled1, &LED1_hardware);
+    bool error_led_ok = LED_Init(&hled2, &LED2_hardware);
     LEDCtl_Bind(LEDCTL_RUN, &hled1);
     LEDCtl_Bind(LEDCTL_ERROR, &hled2);
+    LogInitResult("LED_RUN", run_led_ok, "pin=PB2");
+    LogInitResult("LED_ERROR", error_led_ok, "pin=PD0");
 
-    HAL_TIM_Base_Start_IT(&htim3); /* 非重要外设统一由 TIM3 管理更新 */
+    bool tick_ok = HAL_TIM_Base_Start_IT(&htim3) == HAL_OK;
+    LogInitResult("TIM3", tick_ok, "role=ui_tick");
+    hardware_ok = hardware_ok && run_led_ok && error_led_ok && tick_ok;
 
     Peripherals_WaitReady();
     Application_Init();
 
-    HAL_UART_Receive_DMA(&huart2, (uint8_t *)UART2_RX_DMA_buffer[UART2_RX_activeBuffer], MSG_LEN);
+    bool rx_ok = HAL_UART_Receive_DMA(&huart2, (uint8_t *)UART2_RX_DMA_buffer[UART2_RX_activeBuffer], MSG_LEN) == HAL_OK;
     __HAL_UART_ENABLE_IT(&huart2, UART_IT_IDLE);
-
+    LogInitResult("USART2", rx_ok, "role=command_rx mode=DMA+IDLE");
+    hardware_ok = hardware_ok && rx_ok;
     Command_SetEnabled(true);
+    LogSystemState(hardware_ok);
     uint32_t last_probe = HAL_GetTick();
     /* USER CODE END 2 */
 
@@ -266,7 +357,8 @@ int main(void) {
     /* USER CODE BEGIN WHILE */
     while (1) {
         CurrentSupervisor_ProcessStop();
-        const char *fault = Peripherals_Probe(&last_probe);
+        const char *module;
+        const char *fault = Peripherals_Probe(&last_probe, &module);
         if (fault != NULL) {
             Command_SetEnabled(false);
             Oscillate_Stop();
@@ -274,14 +366,15 @@ int main(void) {
             LEDCtl_Off(LEDCTL_RUN);
             LEDCtl_Blink(LEDCTL_ERROR, 500, 500);
             UART2_TX_send = false;
-            UART2_Log("ERROR", __FUNCTION__, __LINE__, fault);
+            UART2_Log("ERROR", module, "%s", fault);
+            UART2_Log("WARN", "SYSTEM", "RECOVERING commands=disabled delay_ms=%u", PERIPHERAL_RETRY_MS);
             HAL_Delay(PERIPHERAL_RETRY_MS);
             Peripherals_WaitReady();
             /* 丢弃中断的测量，恢复到当前模式待机，等待重新触发。 */
             Application_Init();
-            UART2_Log("INFO", __FUNCTION__, __LINE__, "Peripherals restored. Ready for a new start.");
             last_probe = HAL_GetTick();
             Command_SetEnabled(true);
+            LogSystemState(hardware_ok);
             continue;
         }
         if (system_mode == MODE_MEASUREMENT) {
