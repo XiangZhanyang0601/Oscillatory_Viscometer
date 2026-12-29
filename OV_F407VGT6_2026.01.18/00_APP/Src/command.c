@@ -15,7 +15,14 @@ extern char UART2_TX_buffer[MSG_LEN];
 
 extern LDC_HandleTypeDef hldc1;
 
+static volatile bool s_command_enabled = false;
+
+void Command_SetEnabled(bool enabled) { s_command_enabled = enabled; }
+
 void Command_Parse(char *cmd) {
+    if (!s_command_enabled)
+        return;
+
     /* 设置占空比 */
     if (strncmp(cmd, "DR:", 3) == 0) {
         Oscillate_SetDutyRatio(strtof(cmd + 3, NULL));

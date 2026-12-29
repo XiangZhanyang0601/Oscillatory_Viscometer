@@ -22,6 +22,7 @@ extern I2C_HandleTypeDef hi2c1;
 void WriteCmd(void);
 void OLED_WR_CMD(uint8_t cmd);
 void OLED_WR_DATA(uint8_t data);
+HAL_StatusTypeDef OLED_Probe(void);
 void OLED_Init(void);
 void OLED_Clear(void);
 void OLED_Refresh_DMA(void);

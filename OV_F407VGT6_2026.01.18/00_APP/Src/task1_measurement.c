@@ -21,7 +21,8 @@ void Task1_Measurement_Init(void) {
     Oscillate_Init();
     LHRSample_Init();
 
-    s_task1_is_running   = false;
+    s_task1_is_running_last = false;
+    s_task1_is_running      = false;
     s_scan_start_request = 0;
     s_scan_done_request  = 0;
 
@@ -59,8 +60,10 @@ void Task1_Measurement_Run(void) {
     if (s_task1_is_running != s_task1_is_running_last) {
         /* false -> true：启动 */
         if (s_task1_is_running == true) {
+            if (!Oscillate_Start()) {
+                return;
+            }
             LHRSample_Start();
-            Oscillate_Start();
         }
         /* true -> false：停止 */
         else {

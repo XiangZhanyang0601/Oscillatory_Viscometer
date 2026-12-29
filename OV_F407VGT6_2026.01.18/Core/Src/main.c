@@ -76,6 +76,128 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+#define PERIPHERAL_PROBE_MS 100U
+#define PERIPHERAL_RETRY_MS 2000U
+
+static const char *Peripherals_Probe(uint32_t *last_probe) {
+    if (Oscillate_GetState() == OSCILLATE_START_FAULT) {
+        return "DRV8833 PA7 low during start, PWM blocked";
+    }
+    if (DRV_FaultActive(&hdrv1)) {
+        return "DRV8833 nFAULT low (PA7=0)";
+    }
+    uint32_t now = HAL_GetTick();
+    if (now - *last_probe < PERIPHERAL_PROBE_MS) {
+        return NULL;
+    }
+    /* DMA 刷新期间暂缓 I2C 探测，超时后按总线异常处理。 */
+    if (HAL_I2C_GetState(&hi2c1) != HAL_I2C_STATE_READY && now - *last_probe < PERIPHERAL_PROBE_MS + 100U) {
+        return NULL;
+    }
+    /* 串口命令也会访问 SPI，探测期间延后 USART2 中断。 */
+    HAL_NVIC_DisableIRQ(USART2_IRQn);
+    bool connected = ldc1101_isConnected(&hldc1);
+    HAL_NVIC_EnableIRQ(USART2_IRQn);
+    if (!connected) {
+        return "LDC1101 disconnected or SPI error";
+    }
+    *last_probe = now;
+    return OLED_Probe() == HAL_OK ? NULL : "OLED disconnected or I2C error";
+}
+
+/* SPI2 仅连接 LDC1101。重建总线时保持片选无效，配置后恢复采样使用的分频。 */
+static bool LDC_Configure(void) {
+    uint32_t prescaler = hspi2.Init.BaudRatePrescaler;
+    HAL_GPIO_WritePin(LDC1_hardware.cs_port, LDC1_hardware.cs_pin, GPIO_PIN_SET);
+    __HAL_RCC_SPI2_FORCE_RESET();
+    __HAL_RCC_SPI2_RELEASE_RESET();
+    hspi2.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
+    bool ready = false;
+    if (HAL_SPI_Init(&hspi2) != HAL_OK) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "SPI2 initialization failed");
+    } else {
+        HAL_Delay(2U);
+        if (ldc1101_init(&hldc1, &LDC1_hardware) != DEVICE_OK) {
+            UART2_Log("ERROR", __FUNCTION__, __LINE__, "LDC1101 Initialization Failed...");
+        } else if (ldc1101_writeConfig(&hldc1, LDC_LHR_cfg, LDC_LHR_cfg_size) != DEVICE_OK) {
+            snprintf(UART2_TX_buffer, sizeof(UART2_TX_buffer),
+                     "LDC1101 config failed reg=0x%02X expected=0x%02X raw=0x%02X HAL=%u",
+                     hldc1.config_check.reg, hldc1.config_check.expected, hldc1.config_check.actual,
+                     (unsigned)hldc1.config_check.status);
+            UART2_Log("ERROR", __FUNCTION__, __LINE__, UART2_TX_buffer);
+        } else {
+            ready = true;
+        }
+    }
+    hspi2.Init.BaudRatePrescaler = prescaler;
+    if (HAL_SPI_Init(&hspi2) != HAL_OK) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "SPI2 sampling clock restore failed");
+        return false;
+    }
+    return ready;
+}
+
+static bool Peripherals_InitOnce(uint32_t *blink_ms) {
+    *blink_ms = 1000U;
+    if (BSP_DRV_Init(&hdrv1, &DRV1_hardware) != DEVICE_OK || DRV_FaultActive(&hdrv1)) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "DRV8833 initialization failed or nFAULT low");
+        return false;
+    }
+    if (OLED_Probe() != HAL_OK) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "OLED not responding");
+        HAL_I2C_DeInit(&hi2c1);
+        MX_I2C1_Init();
+        OLED_ClearDMAFlag();
+        return false;
+    }
+    if (!LDC_Configure()) {
+        *blink_ms = 500U;
+        return false;
+    }
+    OLED_Init();
+    OLED_Clear();
+    OLED_Display_On();
+    if (DRV_FaultActive(&hdrv1) || !ldc1101_isConnected(&hldc1) || OLED_Probe() != HAL_OK) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "Peripheral check failed during initialization");
+        return false;
+    }
+    return true;
+}
+
+static void Peripherals_WaitReady(void) {
+    uint32_t blink_ms;
+    while (!Peripherals_InitOnce(&blink_ms)) {
+        LEDCtl_Blink(LEDCTL_ERROR, blink_ms, blink_ms);
+        HAL_Delay(PERIPHERAL_RETRY_MS);
+    }
+    LEDCtl_Off(LEDCTL_ERROR);
+    UART2_Log("INFO", __FUNCTION__, __LINE__, "DRV8833, OLED and LDC1101 ready");
+    snprintf(UART2_TX_buffer, sizeof(UART2_TX_buffer), "LDC1101 sample rate: %.3f kSPS (RCOUNT=0x%04X)",
+             ldc1101_getLHRSampleRate(&hldc1) / 1000.0f, ldc1101_getLHRRCount(&hldc1));
+    UART2_Log("TRACE", __FUNCTION__, __LINE__, UART2_TX_buffer);
+}
+
+static void Application_Init(void) {
+    //*------------- Service Initialization -------------*//
+    Oscillate_Init();
+    LHRSample_Init();
+
+    //*------------- Application Initialization -------------*//
+    switch (system_mode) {
+        case MODE_MEASUREMENT:
+            Task1_Measurement_Init();
+            break;
+        case MODE_CALIBRATION:
+            Task2_Calibration_Init();
+            break;
+        case MODE_PULSE_FEEDBACK:
+            Task3_Pulse_Init();
+            break;
+        default:
+            break;
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -122,10 +244,6 @@ int main(void) {
     //*------------- Hardware Initialization -------------*//
     buttons_init();
 
-    OLED_Init();
-    OLED_Clear();
-    OLED_Display_On();
-
     LED_Init(&hled1, &LED1_hardware);
     LED_Init(&hled2, &LED2_hardware);
     LEDCtl_Bind(LEDCTL_RUN, &hled1);
@@ -133,55 +251,46 @@ int main(void) {
 
     HAL_TIM_Base_Start_IT(&htim3); /* 非重要外设统一由 TIM3 管理更新 */
 
-    if (BSP_DRV_Init(&hdrv1, &DRV1_hardware) == DEVICE_OK)
-        UART2_Log("INFO", __FUNCTION__, __LINE__, "DRV8833 Initialization Done...");
-    if (ldc1101_init(&hldc1, &LDC1_hardware) != DEVICE_OK) {
-        UART2_Log("ERROR", __FUNCTION__, __LINE__, "LDC1101 Initialization Failed...");
-    } else {
-        UART2_Log("INFO", __FUNCTION__, __LINE__, "LDC1101 Initialization Done...");
-        if (ldc1101_writeConfig(&hldc1, &LDC_LHR_cfg, LDC_LHR_cfg_size) == DEVICE_OK) {
-            UART2_Log("INFO", __FUNCTION__, __LINE__, "LDC1101 Configuration Done...");
-            snprintf(UART2_TX_buffer, sizeof(UART2_TX_buffer), "LDC1101 sample rate: %.3f kSPS (RCOUNT=0x%04X)",
-                     ldc1101_getLHRSampleRate(&hldc1) / 1000.0f, ldc1101_getLHRRCount(&hldc1));
-            UART2_Log("TRACE", __FUNCTION__, __LINE__, UART2_TX_buffer);
-        } else {
-            UART2_Log("ERROR", __FUNCTION__, __LINE__, "LDC1101 Configuration Failed...");
-        }
-    }
+    Peripherals_WaitReady();
+    Application_Init();
 
     HAL_UART_Receive_DMA(&huart2, (uint8_t *)UART2_RX_DMA_buffer[UART2_RX_activeBuffer], MSG_LEN);
     __HAL_UART_ENABLE_IT(&huart2, UART_IT_IDLE);
 
-    //*------------- Service Initialization -------------*//
-    Oscillate_Init();
-    LHRSample_Init();
-
-    //*------------- Application Initialization -------------*//
-    switch (system_mode) {
-        case MODE_MEASUREMENT:
-            Task1_Measurement_Init();
-            break;
-        case MODE_CALIBRATION:
-            Task2_Calibration_Init();
-            break;
-        case MODE_PULSE_FEEDBACK:
-            Task3_Pulse_Init();
-            break;
-        default:
-            break;
-    }
-
+    Command_SetEnabled(true);
+    uint32_t last_probe = HAL_GetTick();
     /* USER CODE END 2 */
 
     /* Infinite loop */
     /* USER CODE BEGIN WHILE */
     while (1) {
+        const char *fault = Peripherals_Probe(&last_probe);
+        if (fault != NULL) {
+            Command_SetEnabled(false);
+            Oscillate_Stop();
+            LHRSample_Stop();
+            LEDCtl_Off(LEDCTL_RUN);
+            LEDCtl_Blink(LEDCTL_ERROR, 500, 500);
+            UART2_TX_send = false;
+            UART2_Log("ERROR", __FUNCTION__, __LINE__, fault);
+            HAL_Delay(PERIPHERAL_RETRY_MS);
+            Peripherals_WaitReady();
+            /* 丢弃中断的测量，恢复到当前模式待机，等待重新触发。 */
+            Application_Init();
+            UART2_Log("INFO", __FUNCTION__, __LINE__, "Peripherals restored. Ready for a new start.");
+            last_probe = HAL_GetTick();
+            Command_SetEnabled(true);
+            continue;
+        }
         if (system_mode == MODE_MEASUREMENT) {
             Task1_Measurement_Run();
         } else if (system_mode == MODE_CALIBRATION) {
             Task2_Calibration_Run();
         } else if (system_mode == MODE_PULSE_FEEDBACK) {
             Task3_Pulse_Run();
+        }
+        if (Oscillate_GetState() == OSCILLATE_START_FAULT) {
+            continue; /* 立即回到故障处理，避免按键切换模式覆盖启动失败状态。 */
         }
         if (OLED_GetUpdatePending()) {
             OLED_Update(system_mode);

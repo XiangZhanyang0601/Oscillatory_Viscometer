@@ -9,6 +9,8 @@ extern "C" {
 #include "stm32f4xx_hal.h"
 #include "stdint.h"
 
+#include <stdbool.h>
+void Command_SetEnabled(bool enabled);
 void Command_Parse(char *cmd);
 
 #ifdef __cplusplus

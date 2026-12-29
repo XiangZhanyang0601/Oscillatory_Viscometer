@@ -34,7 +34,9 @@ void Task3_Pulse_Run(void) {
      */
     if (s_task3_is_running != s_task3_is_running_last) {
         if (s_task3_is_running) {
-            Oscillate_Start();
+            if (!Oscillate_Start()) {
+                return;
+            }
             LHRSample_ResetCount();
             LHRSample_CountSwitch(true);
             LHRSample_Start();

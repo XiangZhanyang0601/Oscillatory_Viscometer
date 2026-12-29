@@ -7,7 +7,7 @@ extern TIM_HandleTypeDef htim4;
 
 extern SysWorkMode system_mode;
 
-static Oscillate_State_t s_oscillate_state        = OSCILLATE_STOPPED;
+static volatile Oscillate_State_t s_oscillate_state        = OSCILLATE_STOPPED;
 static OscillateScanCallback_t s_scan_callback    = 0;
 static volatile uint8_t s_oscillate_freq_increase = 1;
 
@@ -42,18 +42,39 @@ void Oscillate_Init(void) {
     drv_PWM_DR        = freq_config->duty_default;
     Oscillate_CalculatePWMParam();
 }
-void Oscillate_Start(void) {
-    // 重置相位计数
-    s_tim1_cnt        = 0;
-    drv_excitingLevel = false;
-    __HAL_TIM_SET_COUNTER(&htim1, 0);
-    __HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
+bool Oscillate_Start(void) {
+    if (s_oscillate_state == OSCILLATE_RUNNING) {
+        return true;
+    }
+    /* TIM2 的 CCR1/2 有预装载。休眠时先把零值装入活动寄存器，
+     * 同时复位计数器和分频器，避免重启时输出上次剩余的脉冲。 */
+    TIM_HandleTypeDef *pwm = hdrv1.CHANNEL_A.htim;
+    DRV_Coast(&hdrv1);
+    pwm->Instance->EGR = TIM_EGR_UG;
+    __HAL_TIM_CLEAR_FLAG(pwm, TIM_FLAG_UPDATE);
+    bool fault = DRV_FaultActive(&hdrv1);
+    if (!fault) {
+        DRV_Wake(&hdrv1);
+        HAL_Delay(1U);
+        fault = DRV_FaultActive(&hdrv1);
+    }
+    if (fault) {
+        DRV_Sleep(&hdrv1);
+        s_oscillate_state = OSCILLATE_START_FAULT;
+        return false;
+    }
 
-    HAL_TIM_Base_Start_IT(&htim1);
-    HAL_TIM_PWM_Start(hdrv1.CHANNEL_A.htim, hdrv1.CHANNEL_A.CH1);
-    HAL_TIM_PWM_Start(hdrv1.CHANNEL_A.htim, hdrv1.CHANNEL_A.CH2);
-    DRV_Wake(&hdrv1);
+    // 重置相位计数
+    s_pulse_period_cnt = 0;
+    s_tim1_cnt         = 0;
+    drv_excitingLevel = false;
     s_oscillate_state = OSCILLATE_RUNNING;
+    HAL_TIM_PWM_Start(pwm, hdrv1.CHANNEL_A.CH1);
+    HAL_TIM_PWM_Start(pwm, hdrv1.CHANNEL_A.CH2);
+    htim1.Instance->EGR = TIM_EGR_UG;
+    __HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
+    HAL_TIM_Base_Start_IT(&htim1);
+    return true;
 }
 void Oscillate_Stop(void) {
     HAL_TIM_Base_Stop_IT(&htim1);

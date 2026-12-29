@@ -4,8 +4,13 @@ extern SPI_HandleTypeDef hspi2;
 /* =========================================================
  *              DRV8833 Hardware Source
  * ========================================================= */
-const DRV_InitTypeDef DRV1_hardware = {
-    .htim = &htim2, .CH1 = TIM_CHANNEL_1, .CH2 = TIM_CHANNEL_2, .nSLEEP_Port = GPIOA, .nSLEEP_Pin = GPIO_PIN_4};
+const DRV_InitTypeDef DRV1_hardware = {.htim        = &htim2,
+                                       .CH1         = TIM_CHANNEL_1,
+                                       .CH2         = TIM_CHANNEL_2,
+                                       .nSLEEP_Port = GPIOA,
+                                       .nSLEEP_Pin  = GPIO_PIN_4,
+                                       .nFAULT_Port = GPIOA,
+                                       .nFAULT_Pin  = GPIO_PIN_7};
 /* =========================================================
  *     LDC1101 Hardware Source and Configuration
  * ========================================================= */

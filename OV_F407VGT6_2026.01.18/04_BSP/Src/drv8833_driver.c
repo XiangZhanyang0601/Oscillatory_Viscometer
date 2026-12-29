@@ -1,11 +1,14 @@
 #include "drv8833_driver.h"
 
+/* 设为 1U 恢复初始化、起振和运行期间的 PA7 低电平故障检测。 */
+#define DRV8833_NFAULT_ENABLE 0U
+
 static inline uint32_t DRV_GetPWMPeriod(TIM_HandleTypeDef *htim) {
     return (htim != NULL) ? __HAL_TIM_GET_AUTORELOAD(htim) : 0U;
 }
 
-DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv,DRV_InitTypeDef *init) {
-     if (hdrv == NULL || init == NULL) {
+DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv,const DRV_InitTypeDef *init) {
+    if (hdrv == NULL || init == NULL || init->nFAULT_Port == NULL || init->nFAULT_Pin == 0U) {
         return DEVICE_ERROR;
     }
     hdrv->DRV_Power           = DRV_DISABLE; // 默认休眠状态
@@ -15,8 +18,19 @@ DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv,DRV_InitTypeDef *init)
     hdrv->CHANNEL_A.CH2       = init->CH2;
     hdrv->nSLEEP_Port         = init->nSLEEP_Port;
     hdrv->nSLEEP_Pin          = init->nSLEEP_Pin;
+    hdrv->nFAULT_Port         = init->nFAULT_Port;
+    hdrv->nFAULT_Pin          = init->nFAULT_Pin;
 
     return DEVICE_OK;
+}
+
+bool DRV_FaultActive(const DRV_HandleTypeDef *hdrv) {
+#if DRV8833_NFAULT_ENABLE
+    return HAL_GPIO_ReadPin(hdrv->nFAULT_Port, hdrv->nFAULT_Pin) == GPIO_PIN_RESET;
+#else
+    (void)hdrv;
+    return false;
+#endif
 }
 
 void DRV_Wake(DRV_HandleTypeDef *hdrv) {

@@ -7,6 +7,7 @@ extern "C" {
 
 #include "stm32f4xx_hal.h"
 #include "device_common.h"
+#include <stdbool.h>
 
 /* =========================================================
  *                     DRV8833 电源状态
@@ -42,6 +43,8 @@ typedef struct {
     uint32_t CH2;
     GPIO_TypeDef *nSLEEP_Port;
     uint16_t nSLEEP_Pin;
+    GPIO_TypeDef *nFAULT_Port;
+    uint16_t nFAULT_Pin;
 } DRV_InitTypeDef;
 /* =========================================================
  *                     DRV8833 句柄结构体
@@ -55,6 +58,8 @@ typedef struct {
     */
     GPIO_TypeDef *nSLEEP_Port;
     uint16_t nSLEEP_Pin;
+    GPIO_TypeDef *nFAULT_Port;
+    uint16_t nFAULT_Pin;
 } DRV_HandleTypeDef;
 /* =========================================================
  *                     DRV8833 内部函数
@@ -64,7 +69,8 @@ static inline uint32_t DRV_GetPWMPeriod(TIM_HandleTypeDef *htim);
 /* =========================================================
  *                     DRV8833 外部接口
  * ========================================================= */
-DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv, DRV_InitTypeDef *init);
+DEVICE_StatusTypeDef BSP_DRV_Init(DRV_HandleTypeDef *hdrv, const DRV_InitTypeDef *init);
+bool DRV_FaultActive(const DRV_HandleTypeDef *hdrv);
 void DRV_Wake(DRV_HandleTypeDef *hdrv);
 void DRV_Sleep(DRV_HandleTypeDef *hdrv);
 

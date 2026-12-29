@@ -78,6 +78,13 @@ void OLED_WR_DATA(uint8_t data) {
     HAL_I2C_Mem_Write(&hi2c1, OLED_I2C_ADDR, OLED_DATA_ADDR, I2C_MEMADD_SIZE_8BIT, &data, 1, 0x100);
 }
 
+HAL_StatusTypeDef OLED_Probe(void) {
+    if (HAL_I2C_GetState(&hi2c1) != HAL_I2C_STATE_READY) {
+        return HAL_BUSY;
+    }
+    return HAL_I2C_IsDeviceReady(&hi2c1, OLED_I2C_ADDR, 1U, 10U);
+}
+
 void OLED_ClearDMAFlag(void) { oled_dma_busy = 0; }
 
 void OLED_Refresh_DMA(void) {

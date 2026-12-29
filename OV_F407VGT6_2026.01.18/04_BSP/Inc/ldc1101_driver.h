@@ -298,6 +298,13 @@ typedef struct {
     uint16_t cs_pin;
     LDC_PowerState_t power_state;
     LDC_Mode_t mode;
+    /* 最近一次配置检查，用于区分 SPI 失败和寄存器值不匹配。 */
+    struct {
+        uint8_t reg;
+        uint8_t expected;
+        uint8_t actual;
+        HAL_StatusTypeDef status;
+    } config_check;
 } LDC_HandleTypeDef;
 
 void ldc1101_writeByte(LDC_HandleTypeDef *hldc, uint8_t addr, uint8_t _data);
@@ -305,6 +312,7 @@ void ldc1101_writeBurst(LDC_HandleTypeDef *hldc, uint8_t start_addr, uint8_t *da
 uint8_t ldc1101_readByte(LDC_HandleTypeDef *hldc, uint8_t addr);
 void ldc1101_readBurst(LDC_HandleTypeDef *hldc, uint8_t start_addr, uint8_t *out_data, uint8_t len);
 DEVICE_StatusTypeDef ldc1101_writeConfig(LDC_HandleTypeDef *hldc, const LDC_RegConfig_t *cfg, uint16_t cfg_size);
+bool ldc1101_isConnected(LDC_HandleTypeDef *hldc);
 DEVICE_StatusTypeDef ldc1101_init(LDC_HandleTypeDef *hldc,const LDC_InitTypeDef *init);
 DEVICE_StatusTypeDef ldc1101_setPowerMode(LDC_HandleTypeDef *hldc, uint8_t mode);
 void ldc1101_goTo_Lmode(LDC_HandleTypeDef *hldc);
