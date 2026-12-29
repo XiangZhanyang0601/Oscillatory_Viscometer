@@ -89,6 +89,10 @@ void Task1_Measurement_Run(void) {
         } else {
             Pack_MeasurementFrame(lhr_data, Oscillate_GetFreq(), Oscillate_GetDutyRatio(), Oscillate_GetExcitingLevel(),
                                   frame, sizeof(frame));
+            // 扫描结束中断可能在采样或读取参数时恢复默认值，入队前丢弃跨越结束时刻的帧。
+            if (s_scan_done_request) {
+                return;
+            }
             if (USART3_Enqueue(frame, sizeof(frame))) {
                 USART3_StartTrans();
             }
