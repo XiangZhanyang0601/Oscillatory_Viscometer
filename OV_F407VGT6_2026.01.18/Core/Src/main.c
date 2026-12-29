@@ -31,6 +31,7 @@
 #include "task1_measurement.h"
 #include "task2_calibration.h"
 #include "task3_pulse.h"
+#include "current_supervisor.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -59,12 +60,6 @@ LDC_HandleTypeDef hldc1;
 /* >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> LED <<<<<<<<<<<<<<<<<<<<<<<<<<<<<< */
 LED_Handle_t hled1;
 LED_Handle_t hled2;
-/* >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> ADC <<<<<<<<<<<<<<<<<<<<<<<<<<<<<< */
-uint16_t adc_buf[2][ADC_BUF_LEN]                  = {0};
-uint8_t UART6_tx_packet[2][ADC_UART_PACKET_BYTES] = {0};
-volatile uint8_t UART6_sending_index              = UART6_TX_INDEX_NONE;
-volatile uint8_t UART6_pending_index              = UART6_TX_INDEX_NONE;
-volatile uint8_t UART6_tx_busy                    = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -241,6 +236,12 @@ int main(void) {
     MX_USART6_UART_Init();
     MX_TIM5_Init();
     /* USER CODE BEGIN 2 */
+#if CURRENT_SUPERVISOR_RAW_ADC
+    /* 在等待其他外设就绪前启动，便于观察上电及驱动休眠时的零点。 */
+    if (!CurrentSupervisor_Start()) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "ADC1 raw monitor start failed");
+    }
+#endif
     //*------------- Hardware Initialization -------------*//
     buttons_init();
 
@@ -264,6 +265,7 @@ int main(void) {
     /* Infinite loop */
     /* USER CODE BEGIN WHILE */
     while (1) {
+        CurrentSupervisor_ProcessStop();
         const char *fault = Peripherals_Probe(&last_probe);
         if (fault != NULL) {
             Command_SetEnabled(false);

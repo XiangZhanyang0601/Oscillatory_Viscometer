@@ -398,6 +398,11 @@
           <GroupName>01_Service</GroupName>
           <Files>
             <File>
+              <FileName>current_supervisor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\01_Service\Src\current_supervisor.c</FilePath>
+            </File>
+            <File>
               <FileName>oscillate.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\01_Service\Src\oscillate.c</FilePath>

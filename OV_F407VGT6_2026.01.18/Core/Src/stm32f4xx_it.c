@@ -26,6 +26,7 @@
 #include <my_button.h>
 #include "oscillate.h"
 #include "usart3.h"
+#include "current_supervisor.h"
 #include "ledctl_port.h"
 /* USER CODE END Includes */
 
@@ -71,6 +72,7 @@ extern DMA_HandleTypeDef hdma_usart3_tx;
 extern DMA_HandleTypeDef hdma_usart6_tx;
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
+extern UART_HandleTypeDef huart6;
 /* USER CODE BEGIN EV */
 
 /* USER CODE END EV */
@@ -386,6 +388,10 @@ void DMA2_Stream6_IRQHandler(void) {
     /* USER CODE END DMA2_Stream6_IRQn 1 */
 }
 
+void USART6_IRQHandler(void) {
+    HAL_UART_IRQHandler(&huart6);
+}
+
 /* USER CODE BEGIN 1 */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     if (htim->Instance == TIM1) {
@@ -414,6 +420,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
     if (huart->Instance == USART3) {
         USART3_TxCpltCallback(huart);
+    } else if (huart == &huart6) {
+        CurrentSupervisor_TxDoneISR(true);
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+    if (huart == &huart6) {
+        CurrentSupervisor_TxDoneISR(false);
     }
 }
 

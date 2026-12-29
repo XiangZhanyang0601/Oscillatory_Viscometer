@@ -1,4 +1,6 @@
 #include "oscillate.h"
+#include "current_supervisor.h"
+#include "usart2.h"
 #include "math.h"
 
 extern DRV_HandleTypeDef hdrv1;
@@ -35,6 +37,7 @@ static void Oscillate_NotifyScanCallback(Oscillate_Scan_Event_t event) {
 static void Oscillate_CalculatePWMParam(void);
 
 void Oscillate_Init(void) {
+    CurrentSupervisor_Stop();
     DRV_Sleep(&hdrv1);
     s_oscillate_state = OSCILLATE_STOPPED;
     s_scan_type       = SCAN_IDLE;
@@ -59,6 +62,7 @@ bool Oscillate_Start(void) {
         fault = DRV_FaultActive(&hdrv1);
     }
     if (fault) {
+        CurrentSupervisor_Stop();
         DRV_Sleep(&hdrv1);
         s_oscillate_state = OSCILLATE_START_FAULT;
         return false;
@@ -68,15 +72,29 @@ bool Oscillate_Start(void) {
     s_pulse_period_cnt = 0;
     s_tim1_cnt         = 0;
     drv_excitingLevel = false;
+    /* ADC 就绪前保持两路输出关闭。扫频可能在预采样期间结束。 */
     s_oscillate_state = OSCILLATE_RUNNING;
+    bool monitor_ready = CurrentSupervisor_Start();
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (s_oscillate_state != OSCILLATE_RUNNING) {
+        __set_PRIMASK(mask);
+        CurrentSupervisor_Stop();
+        return false;
+    }
     HAL_TIM_PWM_Start(pwm, hdrv1.CHANNEL_A.CH1);
     HAL_TIM_PWM_Start(pwm, hdrv1.CHANNEL_A.CH2);
     htim1.Instance->EGR = TIM_EGR_UG;
     __HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
     HAL_TIM_Base_Start_IT(&htim1);
+    __set_PRIMASK(mask);
+    if (!monitor_ready) {
+        UART2_Log("ERROR", __FUNCTION__, __LINE__, "ADC1 current monitor start failed");
+    }
     return true;
 }
 void Oscillate_Stop(void) {
+    CurrentSupervisor_Stop();
     HAL_TIM_Base_Stop_IT(&htim1);
     HAL_TIM_PWM_Stop(hdrv1.CHANNEL_A.htim, hdrv1.CHANNEL_A.CH1);
     HAL_TIM_PWM_Stop(hdrv1.CHANNEL_A.htim, hdrv1.CHANNEL_A.CH2);
